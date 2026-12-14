@@ -70,16 +70,26 @@ const Tensor& Linear::forward(const Tensor& input) {
   ensure_activation(cache_x_, *ctx_, shape);
   cache_x_->copy_from(input);
 
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
+    const uint16_t* x_bf = stage_bf16(*ctx_, *cache_x_);
     const uint16_t* weight_bf = stage_bf16(*ctx_, weight_);
     const int64_t stride_c = static_cast<int64_t>(rows) * out_features_;
     const int64_t stride_a = static_cast<int64_t>(rows) * in_features_;
     const int64_t stride_b = static_cast<int64_t>(out_features_) * in_features_;
-    gemm_nt_bf16(*ctx_, output_->bf16_data(), true, cache_x_->bf16_data(), weight_bf, rows,
-                 out_features_, in_features_, 1, out_features_, in_features_, in_features_,
-                 stride_c, stride_a, stride_b, 1.f, 0.f);
-    if (bias_) launch_add_bias_bf16(*ctx_, output_->bf16_data(), bias_->data(), rows, out_features_);
+    if (output_->dtype() == DType::BFloat16) {
+      gemm_nt_bf16(*ctx_, output_->bf16_data(), true, x_bf, weight_bf, rows, out_features_,
+                   in_features_, 1, out_features_, in_features_, in_features_, stride_c, stride_a,
+                   stride_b, 1.f, 0.f);
+      if (bias_) launch_add_bias_bf16(*ctx_, output_->bf16_data(), bias_->data(), rows, out_features_);
+    } else {
+      float* y = arena_f32(*ctx_, output_->numel());
+      gemm_nt_bf16(*ctx_, y, false, x_bf, weight_bf, rows, out_features_, in_features_, 1,
+                   out_features_, in_features_, in_features_, stride_c, stride_a, stride_b, 1.f,
+                   0.f);
+      if (bias_) launch_add_bias(*ctx_, y, bias_->data(), rows, out_features_);
+      keep_f32(*ctx_, *output_, y);
+    }
     return *output_;
   }
 
@@ -103,19 +113,28 @@ const Tensor& Linear::backward(const Tensor& grad_output) {
   const int rows = gemm_rows(in_shape);
   ensure_activation(grad_input_, *ctx_, in_shape);
 
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     const uint16_t* grad_bf = stage_bf16(*ctx_, grad_output);
     const uint16_t* weight_bf = stage_bf16(*ctx_, weight_);
+    const uint16_t* x_bf = stage_bf16(*ctx_, *cache_x_);
     const int64_t stride_g = static_cast<int64_t>(rows) * out_features_;
     const int64_t stride_x = static_cast<int64_t>(rows) * in_features_;
     const int64_t stride_w = static_cast<int64_t>(out_features_) * in_features_;
-    gemm_nn_bf16(*ctx_, grad_input_->bf16_data(), true, grad_bf, weight_bf, rows, in_features_,
-                 out_features_, 1, in_features_, out_features_, in_features_, stride_x, stride_g,
-                 stride_w, 1.f, 0.f);
-    gemm_tn_bf16(*ctx_, grad_weight_.data(), false, grad_bf, cache_x_->bf16_data(), out_features_,
-                 in_features_, rows, 1, in_features_, out_features_, in_features_, stride_w,
-                 stride_g, stride_x, 1.f, 1.f);
+    if (grad_input_->dtype() == DType::BFloat16) {
+      gemm_nn_bf16(*ctx_, grad_input_->bf16_data(), true, grad_bf, weight_bf, rows, in_features_,
+                   out_features_, 1, in_features_, out_features_, in_features_, stride_x, stride_g,
+                   stride_w, 1.f, 0.f);
+    } else {
+      float* dx = arena_f32(*ctx_, grad_input_->numel());
+      gemm_nn_bf16(*ctx_, dx, false, grad_bf, weight_bf, rows, in_features_, out_features_, 1,
+                   in_features_, out_features_, in_features_, stride_x, stride_g, stride_w, 1.f,
+                   0.f);
+      keep_f32(*ctx_, *grad_input_, dx);
+    }
+    gemm_tn_bf16(*ctx_, grad_weight_.data(), false, grad_bf, x_bf, out_features_, in_features_,
+                 rows, 1, in_features_, out_features_, in_features_, stride_w, stride_g, stride_x,
+                 1.f, 1.f);
     if (grad_bias_) {
       launch_bias_grad_bf16(*ctx_, grad_bf, grad_bias_->data(), rows, out_features_);
     }

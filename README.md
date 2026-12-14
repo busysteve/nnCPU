@@ -10,7 +10,7 @@ The acceptance suite is MNIST. Public headers live under `include/nn/` and have 
 - Standard C++ threads (`Threads::Threads` / pthreads) — no GPU toolkit or external BLAS required
 - One host CPU device (`device_count() == 1`, index `0`). `detect_devices()` returns that CPU device. `select_device("auto")`, `select_device("0")`, `Context("auto")`, and `Context(0)` all open it. Any other choice throws `device`.
 - Multithreading uses a persistent process-wide thread pool sized to `std::thread::hardware_concurrency()` by default, overridable via `NN_NUM_THREADS`.
-- float32 parameters, gradients, and checkpoints. Retained activations are bfloat16 unless `Context::set_activation_dtype(Float32)` selects float32. NCHW.
+- float32 parameters, gradients, and checkpoints. Retained activations and KV caches default to bfloat16, and `Context::set_activation_dtype(...)` also supports `Float32`, `Float8E4M3` (OCP E4M3FN), and `Float8E5M2` (IEEE-style E5M2). `Tensor` supports `Float32`, `Float16`, `BFloat16`, `Float8E4M3`, and `Float8E5M2` storage and conversions. NCHW.
 
 By default, CMake enables `-march=native` (`NNCPU_NATIVE_ARCH=ON`) on GCC/Clang so AVX2+FMA GEMM microkernels are compiled automatically on capable x86-64 CPUs. Pass `-DNNCPU_NATIVE_ARCH=OFF` for portable builds.
 
@@ -24,7 +24,7 @@ Targets:
 | Target | Kind | Role |
 |---|---|---|
 | `nn` | static library | The library. Links `Threads::Threads` publicly. |
-| `nn_tests` | executable | `shapes`, `grads`, `ckpt`, `bf16`, and `mnist` |
+| `nn_tests` | executable | `shapes`, `grads`, `ckpt`, `bf16`, `fp8`, and `mnist` |
 
 The static library is built position-independent.
 

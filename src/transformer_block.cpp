@@ -129,7 +129,7 @@ const Tensor& TransformerBlock::forward(const Tensor& input) {
 
   const Tensor& dropped_attn = drop1_->forward(mha_->forward(ln1_->forward(input)));
   ensure_activation(hidden_, *ctx_, shape);
-  if (hidden_->dtype() == DType::BFloat16) {
+  if (hidden_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = stage_f32(*ctx_, dropped_attn);
@@ -143,7 +143,7 @@ const Tensor& TransformerBlock::forward(const Tensor& input) {
   const Tensor& dropped_ff =
       drop2_->forward(fc2_->forward(act_->forward(fc1_->forward(ln2_->forward(*hidden_)))));
   ensure_activation(output_, *ctx_, shape);
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* h = stage_f32(*ctx_, *hidden_);
     float* y = stage_f32(*ctx_, dropped_ff);
@@ -163,7 +163,7 @@ const Tensor& TransformerBlock::forward_cached(const Tensor& input,
 
   const Tensor& dropped_attn = drop1_->forward(mha_->forward_cached(ln1_->forward(input), cache));
   ensure_activation(hidden_, *ctx_, shape);
-  if (hidden_->dtype() == DType::BFloat16) {
+  if (hidden_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = stage_f32(*ctx_, dropped_attn);
@@ -177,7 +177,7 @@ const Tensor& TransformerBlock::forward_cached(const Tensor& input,
   const Tensor& dropped_ff =
       drop2_->forward(fc2_->forward(act_->forward(fc1_->forward(ln2_->forward(*hidden_)))));
   ensure_activation(output_, *ctx_, shape);
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* h = stage_f32(*ctx_, *hidden_);
     float* y = stage_f32(*ctx_, dropped_ff);
@@ -197,7 +197,7 @@ const Tensor& TransformerBlock::backward(const Tensor& grad_output) {
   const Tensor& g_ffn =
       ln2_->backward(fc1_->backward(act_->backward(fc2_->backward(drop2_->backward(grad_output)))));
   ensure_activation(grad_hidden_, *ctx_, hidden_->shape());
-  if (grad_hidden_->dtype() == DType::BFloat16) {
+  if (grad_hidden_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* dy = stage_f32(*ctx_, grad_output);
     float* gf = stage_f32(*ctx_, g_ffn);
@@ -211,7 +211,7 @@ const Tensor& TransformerBlock::backward(const Tensor& grad_output) {
 
   const Tensor& g_attn = ln1_->backward(mha_->backward(drop1_->backward(*grad_hidden_)));
   ensure_activation(grad_input_, *ctx_, hidden_->shape());
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* gh = stage_f32(*ctx_, *grad_hidden_);
     float* ga = stage_f32(*ctx_, g_attn);

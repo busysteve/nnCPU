@@ -18,7 +18,7 @@ const Tensor& LastStep::forward(const Tensor& input) {
   f_ = input.shape()[2];
   Context& ctx = input.context();
   ensure_activation(output_, ctx, {n_, f_});
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(ctx);
     float* x = stage_f32(ctx, input);
     float* y = arena_f32(ctx, output_->numel());
@@ -37,7 +37,7 @@ const Tensor& LastStep::backward(const Tensor& grad_output) {
   }
   Context& ctx = grad_output.context();
   ensure_activation(grad_input_, ctx, {n_, t_, f_});
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(ctx);
     float* dy = stage_f32(ctx, grad_output);
     float* dx = arena_f32(ctx, grad_input_->numel());

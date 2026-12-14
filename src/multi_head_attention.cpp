@@ -175,6 +175,91 @@ void write_kv_bf16_cpu(Context& ctx, uint16_t* dst, const uint16_t* src, int bat
   });
 }
 
+void write_kv_fp8_cpu(Context& ctx, uint8_t* dst, const uint8_t* src, int batch_heads, int t,
+                      int t_max, int dh) {
+  const int64_t grain = std::max<int64_t>(1, 4096 / std::max(dh, 1));
+  pool_of(ctx).parallel_for(batch_heads, grain, [&](int64_t h0, int64_t h1) {
+    for (int64_t h = h0; h < h1; ++h) {
+      std::memcpy(dst + (h * static_cast<int64_t>(t_max) + t) * dh, src + h * dh,
+                  static_cast<size_t>(dh));
+    }
+  });
+}
+
+void write_kv_tensor_cpu(Context& ctx, Tensor& cache_t, const Tensor& src_t, int batch_heads, int t,
+                         int t_max, int dh) {
+  if (cache_t.dtype() == DType::Float32 && src_t.dtype() == DType::Float32) {
+    write_kv_f32_cpu(ctx, cache_t.data(), src_t.data(), batch_heads, t, t_max, dh);
+    return;
+  }
+  if (cache_t.dtype() == DType::BFloat16 && src_t.dtype() == DType::BFloat16) {
+    write_kv_bf16_cpu(ctx, cache_t.bf16_data(), src_t.bf16_data(), batch_heads, t, t_max, dh);
+    return;
+  }
+  if (is_fp8_dtype(cache_t.dtype()) && cache_t.dtype() == src_t.dtype()) {
+    write_kv_fp8_cpu(ctx, cache_t.fp8_data(), src_t.fp8_data(), batch_heads, t, t_max, dh);
+    return;
+  }
+  arena_reset(ctx);
+  float* src_f = stage_f32(ctx, src_t);
+  if (cache_t.dtype() == DType::Float32) {
+    write_kv_f32_cpu(ctx, cache_t.data(), src_f, batch_heads, t, t_max, dh);
+  } else if (cache_t.dtype() == DType::BFloat16) {
+    uint16_t* tmp = arena_bf16(ctx, src_t.numel());
+    cast_f32_to_bf16(ctx, tmp, src_f, src_t.numel());
+    write_kv_bf16_cpu(ctx, cache_t.bf16_data(), tmp, batch_heads, t, t_max, dh);
+  } else {
+    std::vector<uint8_t> tmp(static_cast<size_t>(src_t.numel()));
+    cast_f32_to_fp8(ctx, tmp.data(), src_f, src_t.numel(), cache_t.dtype());
+    write_kv_fp8_cpu(ctx, cache_t.fp8_data(), tmp.data(), batch_heads, t, t_max, dh);
+  }
+}
+
+void gemm_nt_act(Context& ctx, Tensor& C, const Tensor& A, const Tensor& B, int M, int N, int K,
+                 int batches, int ldc, int lda, int ldb, int64_t stride_c, int64_t stride_a,
+                 int64_t stride_b, float alpha, float beta) {
+  arena_reset(ctx);
+  if (C.dtype() == DType::BFloat16) {
+    gemm_nt_bf16(ctx, C.bf16_data(), true, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches,
+                 ldc, lda, ldb, stride_c, stride_a, stride_b, alpha, beta);
+    return;
+  }
+  float* cf = arena_f32(ctx, C.numel());
+  gemm_nt_bf16(ctx, cf, false, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches, ldc, lda,
+               ldb, stride_c, stride_a, stride_b, alpha, beta);
+  keep_f32(ctx, C, cf);
+}
+
+void gemm_nn_act(Context& ctx, Tensor& C, const Tensor& A, const Tensor& B, int M, int N, int K,
+                 int batches, int ldc, int lda, int ldb, int64_t stride_c, int64_t stride_a,
+                 int64_t stride_b, float alpha, float beta) {
+  arena_reset(ctx);
+  if (C.dtype() == DType::BFloat16) {
+    gemm_nn_bf16(ctx, C.bf16_data(), true, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches,
+                 ldc, lda, ldb, stride_c, stride_a, stride_b, alpha, beta);
+    return;
+  }
+  float* cf = arena_f32(ctx, C.numel());
+  gemm_nn_bf16(ctx, cf, false, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches, ldc, lda,
+               ldb, stride_c, stride_a, stride_b, alpha, beta);
+  keep_f32(ctx, C, cf);
+}
+
+void gemm_tn_act(Context& ctx, Tensor& C, const Tensor& A, const Tensor& B, int M, int N, int K,
+                 int batches, int ldc, int lda, int ldb, int64_t stride_c, int64_t stride_a,
+                 int64_t stride_b, float alpha, float beta) {
+  arena_reset(ctx);
+  if (C.dtype() == DType::BFloat16) {
+    gemm_tn_bf16(ctx, C.bf16_data(), true, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches,
+                 ldc, lda, ldb, stride_c, stride_a, stride_b, alpha, beta);
+    return;
+  }
+  float* cf = arena_f32(ctx, C.numel());
+  gemm_tn_bf16(ctx, cf, false, stage_bf16(ctx, A), stage_bf16(ctx, B), M, N, K, batches, ldc, lda,
+               ldb, stride_c, stride_a, stride_b, alpha, beta);
+  keep_f32(ctx, C, cf);
+}
+
 void softmax_rows_cpu(Context& ctx, float* out, const float* in, int64_t rows, int cols) {
   const int64_t grain = std::max<int64_t>(1, 2048 / std::max(cols, 1));
   pool_of(ctx).parallel_for(rows, grain, [&](int64_t r0, int64_t r1) {
@@ -308,7 +393,7 @@ void MultiHeadAttention::lay_qkv(const Tensor& q, const Tensor& k, const Tensor&
   const int group = heads / kv;
   const int dh = head_dim_;
 
-  if (q_heads_->dtype() == DType::BFloat16) {
+  if (q_heads_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* q_src = stage_f32(*ctx_, q);
     float* q_dst = arena_f32(*ctx_, q_heads_->numel());
@@ -395,7 +480,7 @@ const Tensor& MultiHeadAttention::forward(const Tensor& input) {
   const int64_t stride_qk = static_cast<int64_t>(time) * dh;
   const int64_t stride_s = static_cast<int64_t>(time) * time;
 
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     lay_qkv(q_->forward(input), k_->forward(input), v_->forward(input), time);
     if (use_rope_) {
       arena_reset(*ctx_);
@@ -405,10 +490,8 @@ const Tensor& MultiHeadAttention::forward(const Tensor& input) {
       keep_f32(*ctx_, *q_heads_, qf);
       keep_f32(*ctx_, *k_heads_, kf);
     }
-    arena_reset(*ctx_);
-    gemm_nt_bf16(*ctx_, scores_->bf16_data(), true, stage_bf16(*ctx_, *q_heads_),
-                 stage_bf16(*ctx_, *k_heads_), time, time, dh, batch, time, dh, dh, stride_s,
-                 stride_qk, stride_qk, scale, 0.f);
+    gemm_nt_act(*ctx_, *scores_, *q_heads_, *k_heads_, time, time, dh, batch, time, dh, dh,
+                stride_s, stride_qk, stride_qk, scale, 0.f);
     if (causal_) {
       arena_reset(*ctx_);
       float* scores = stage_f32(*ctx_, *scores_);
@@ -422,10 +505,8 @@ const Tensor& MultiHeadAttention::forward(const Tensor& input) {
       softmax_rows_cpu(*ctx_, attn, scores, static_cast<int64_t>(batch) * time, time);
       keep_f32(*ctx_, *attn_, attn);
     }
-    arena_reset(*ctx_);
-    gemm_nn_bf16(*ctx_, context_->bf16_data(), true, stage_bf16(*ctx_, *attn_),
-                 stage_bf16(*ctx_, *v_heads_), time, dh, time, batch, dh, time, dh, stride_qk,
-                 stride_s, stride_qk, 1.f, 0.f);
+    gemm_nn_act(*ctx_, *context_, *attn_, *v_heads_, time, dh, time, batch, dh, time, dh,
+                stride_qk, stride_s, stride_qk, 1.f, 0.f);
     {
       arena_reset(*ctx_);
       float* ctx_f = stage_f32(*ctx_, *context_);
@@ -504,7 +585,7 @@ const Tensor& MultiHeadAttention::forward_cached(const Tensor& x_t, Cache& cache
   const int64_t stride_q = static_cast<int64_t>(tq) * dh;
   const int64_t stride_s = static_cast<int64_t>(tq) * tk;
 
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     lay_qkv(q_->forward(x_t), k_->forward(x_t), v_->forward(x_t), tq);
     if (use_rope_) {
       arena_reset(*ctx_);
@@ -514,20 +595,10 @@ const Tensor& MultiHeadAttention::forward_cached(const Tensor& x_t, Cache& cache
       keep_f32(*ctx_, *q_heads_, qf);
       keep_f32(*ctx_, *k_heads_, kf);
     }
-    if (cache.k.dtype() == DType::BFloat16) {
-      write_kv_bf16_cpu(*ctx_, cache.k.bf16_data(), k_heads_->bf16_data(), batch, t, t_max, dh);
-      write_kv_bf16_cpu(*ctx_, cache.v.bf16_data(), v_heads_->bf16_data(), batch, t, t_max, dh);
-    } else {
-      arena_reset(*ctx_);
-      float* kf = stage_f32(*ctx_, *k_heads_);
-      float* vf = stage_f32(*ctx_, *v_heads_);
-      write_kv_f32_cpu(*ctx_, cache.k.data(), kf, batch, t, t_max, dh);
-      write_kv_f32_cpu(*ctx_, cache.v.data(), vf, batch, t, t_max, dh);
-    }
-    arena_reset(*ctx_);
-    gemm_nt_bf16(*ctx_, scores_->bf16_data(), true, stage_bf16(*ctx_, *q_heads_),
-                 stage_bf16(*ctx_, cache.k), tq, tk, dh, batch, tk, dh, dh, stride_s, stride_q,
-                 stride_k, scale, 0.f);
+    write_kv_tensor_cpu(*ctx_, cache.k, *k_heads_, batch, t, t_max, dh);
+    write_kv_tensor_cpu(*ctx_, cache.v, *v_heads_, batch, t, t_max, dh);
+    gemm_nt_act(*ctx_, *scores_, *q_heads_, cache.k, tq, tk, dh, batch, tk, dh, dh, stride_s,
+                stride_q, stride_k, scale, 0.f);
     {
       arena_reset(*ctx_);
       float* scores = stage_f32(*ctx_, *scores_);
@@ -535,10 +606,8 @@ const Tensor& MultiHeadAttention::forward_cached(const Tensor& x_t, Cache& cache
       softmax_rows_cpu(*ctx_, attn, scores, batch, tk);
       keep_f32(*ctx_, *attn_, attn);
     }
-    arena_reset(*ctx_);
-    gemm_nn_bf16(*ctx_, context_->bf16_data(), true, stage_bf16(*ctx_, *attn_),
-                 stage_bf16(*ctx_, cache.v), tq, dh, tk, batch, dh, tk, dh, stride_q, stride_s,
-                 stride_k, 1.f, 0.f);
+    gemm_nn_act(*ctx_, *context_, *attn_, cache.v, tq, dh, tk, batch, dh, tk, dh, stride_q,
+                stride_s, stride_k, 1.f, 0.f);
     {
       arena_reset(*ctx_);
       float* ctx_f = stage_f32(*ctx_, *context_);
@@ -603,7 +672,7 @@ const Tensor& MultiHeadAttention::backward(const Tensor& grad_output) {
   const int64_t stride_qk = static_cast<int64_t>(time) * dh;
   const int64_t stride_s = static_cast<int64_t>(time) * time;
 
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     const Tensor& d_merged = out_->backward(grad_output);
     {
       arena_reset(*ctx_);
@@ -612,14 +681,10 @@ const Tensor& MultiHeadAttention::backward(const Tensor& grad_output) {
       split_heads_cpu(*ctx_, dst, src, n, time, heads, dh);
       keep_f32(*ctx_, *d_context_, dst);
     }
-    arena_reset(*ctx_);
-    gemm_nt_bf16(*ctx_, d_attn_->bf16_data(), true, stage_bf16(*ctx_, *d_context_),
-                 stage_bf16(*ctx_, *v_heads_), time, time, dh, batch, time, dh, dh, stride_s,
-                 stride_qk, stride_qk, 1.f, 0.f);
-    arena_reset(*ctx_);
-    gemm_tn_bf16(*ctx_, d_v_->bf16_data(), true, stage_bf16(*ctx_, *attn_),
-                 stage_bf16(*ctx_, *d_context_), time, dh, time, batch, dh, time, dh, stride_qk,
-                 stride_s, stride_qk, 1.f, 0.f);
+    gemm_nt_act(*ctx_, *d_attn_, *d_context_, *v_heads_, time, time, dh, batch, time, dh, dh,
+                stride_s, stride_qk, stride_qk, 1.f, 0.f);
+    gemm_tn_act(*ctx_, *d_v_, *attn_, *d_context_, time, dh, time, batch, dh, time, dh, stride_qk,
+                stride_s, stride_qk, 1.f, 0.f);
     {
       arena_reset(*ctx_);
       float* probs = stage_f32(*ctx_, *attn_);
@@ -628,14 +693,10 @@ const Tensor& MultiHeadAttention::backward(const Tensor& grad_output) {
       softmax_backward_cpu(*ctx_, ds, probs, dp, static_cast<int64_t>(batch) * time, time, causal_);
       keep_f32(*ctx_, *d_scores_, ds);
     }
-    arena_reset(*ctx_);
-    gemm_nn_bf16(*ctx_, d_q_->bf16_data(), true, stage_bf16(*ctx_, *d_scores_),
-                 stage_bf16(*ctx_, *k_heads_), time, dh, time, batch, dh, time, dh, stride_qk,
-                 stride_s, stride_qk, scale, 0.f);
-    arena_reset(*ctx_);
-    gemm_tn_bf16(*ctx_, d_k_->bf16_data(), true, stage_bf16(*ctx_, *d_scores_),
-                 stage_bf16(*ctx_, *q_heads_), time, dh, time, batch, dh, time, dh, stride_qk,
-                 stride_s, stride_qk, scale, 0.f);
+    gemm_nn_act(*ctx_, *d_q_, *d_scores_, *k_heads_, time, dh, time, batch, dh, time, dh, stride_qk,
+                stride_s, stride_qk, scale, 0.f);
+    gemm_tn_act(*ctx_, *d_k_, *d_scores_, *q_heads_, time, dh, time, batch, dh, time, dh, stride_qk,
+                stride_s, stride_qk, scale, 0.f);
     if (use_rope_) {
       arena_reset(*ctx_);
       float* dq = stage_f32(*ctx_, *d_q_);

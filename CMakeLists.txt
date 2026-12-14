@@ -72,6 +72,7 @@ add_executable(nn_tests
   tests/test_checkpoint.cpp
   tests/test_mnist.cpp
   tests/test_bf16.cpp
+  tests/test_fp8.cpp
   tests/mnist.cpp
 )
 
@@ -84,5 +85,6 @@ add_test(NAME grads COMMAND nn_tests grads)
 add_test(NAME ckpt COMMAND nn_tests ckpt)
 add_test(NAME mnist COMMAND nn_tests mnist)
 add_test(NAME bf16 COMMAND nn_tests bf16)
-set_tests_properties(shapes grads ckpt bf16 PROPERTIES TIMEOUT 900)
+add_test(NAME fp8 COMMAND nn_tests fp8)
+set_tests_properties(shapes grads ckpt bf16 fp8 PROPERTIES TIMEOUT 900)
 set_tests_properties(mnist PROPERTIES TIMEOUT 7200)

@@ -18,7 +18,7 @@ const Tensor& GELU::forward(const Tensor& input) {
   if (shape.size() != 2 && shape.size() != 3 && shape.size() != 4) throw Error("GELU rank");
   ensure_activation(cache_x_, *ctx_, shape);
   ensure_activation(output_, *ctx_, shape);
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = arena_f32(*ctx_, input.numel());
@@ -35,7 +35,7 @@ const Tensor& GELU::forward(const Tensor& input) {
 const Tensor& GELU::backward(const Tensor& grad_output) {
   if (!cache_x_ || grad_output.shape() != cache_x_->shape()) throw Error("GELU backward shape");
   ensure_activation(grad_input_, *ctx_, cache_x_->shape());
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, *cache_x_);
     float* dy = stage_f32(*ctx_, grad_output);

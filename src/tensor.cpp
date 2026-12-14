@@ -30,7 +30,9 @@ Tensor::Tensor(Context& ctx, std::vector<int> shape) : Tensor(ctx, std::move(sha
 
 Tensor::Tensor(Context& ctx, std::vector<int> shape, DType dtype)
     : ctx_(&ctx), shape_(std::move(shape)), dtype_(dtype) {
-  if (dtype_ != DType::Float32 && dtype_ != DType::BFloat16) throw Error("dtype");
+  if (dtype_ != DType::Float32 && dtype_ != DType::BFloat16 && !is_fp8_dtype(dtype_)) {
+    throw Error("dtype");
+  }
   numel_ = checked_numel(shape_);
   allocate();
 }
@@ -99,6 +101,16 @@ const uint16_t* Tensor::bf16_data() const {
   return static_cast<const uint16_t*>(storage_);
 }
 
+uint8_t* Tensor::fp8_data() {
+  if (!is_fp8_dtype(dtype_)) throw Error("tensor dtype");
+  return static_cast<uint8_t*>(storage_);
+}
+
+const uint8_t* Tensor::fp8_data() const {
+  if (!is_fp8_dtype(dtype_)) throw Error("tensor dtype");
+  return static_cast<const uint8_t*>(storage_);
+}
+
 void Tensor::fill(float value) {
   if (dtype_ == DType::Float32) {
     float* ptr = data();
@@ -111,8 +123,16 @@ void Tensor::fill(float value) {
     zero();
     return;
   }
-  const uint16_t bits = f32_to_bf16(value);
-  uint16_t* ptr = bf16_data();
+  if (dtype_ == DType::BFloat16) {
+    const uint16_t bits = f32_to_bf16(value);
+    uint16_t* ptr = bf16_data();
+    pool_of(*ctx_).parallel_for(numel_, 16384, [&](int64_t begin, int64_t end) {
+      std::fill(ptr + begin, ptr + end, bits);
+    });
+    return;
+  }
+  const uint8_t bits = f32_to_fp8(value, dtype_);
+  uint8_t* ptr = fp8_data();
   pool_of(*ctx_).parallel_for(numel_, 16384, [&](int64_t begin, int64_t end) {
     std::fill(ptr + begin, ptr + end, bits);
   });
@@ -130,37 +150,48 @@ void Tensor::copy_from(const Tensor& src) {
     std::memcpy(storage_, src.storage_, bytes_);
     return;
   }
-  if (dtype_ == DType::BFloat16 && src.dtype_ == DType::Float32) {
-    cast_f32_to_bf16(*ctx_, bf16_data(), src.data(), numel_);
+  if (src.dtype_ == DType::Float32) {
+    store_tensor(*ctx_, *this, src.data());
     return;
   }
-  if (dtype_ == DType::Float32 && src.dtype_ == DType::BFloat16) {
-    cast_bf16_to_f32(*ctx_, data(), src.bf16_data(), numel_);
+  if (dtype_ == DType::Float32) {
+    load_f32(*ctx_, data(), src);
     return;
   }
-  throw Error("tensor dtype");
+  std::vector<float> tmp(static_cast<size_t>(numel_));
+  load_f32(*ctx_, tmp.data(), src);
+  store_tensor(*ctx_, *this, tmp.data());
 }
 
 void Tensor::copy_from_host(const float* src, int64_t n) {
   if (n != numel_) throw Error("tensor host copy numel mismatch");
-  if (dtype_ == DType::Float32) {
-    std::memcpy(storage_, src, bytes_);
-    return;
-  }
-  cast_f32_to_bf16(*ctx_, bf16_data(), src, n);
+  store_tensor(*ctx_, *this, src);
 }
 
 void Tensor::copy_from_host(const std::vector<float>& src) {
   copy_from_host(src.data(), static_cast<int64_t>(src.size()));
 }
 
+void Tensor::copy_from_host_fp8(const uint8_t* src, int64_t n) {
+  if (!is_fp8_dtype(dtype_)) throw Error("tensor dtype");
+  if (n != numel_) throw Error("tensor host copy numel mismatch");
+  std::memcpy(storage_, src, bytes_);
+}
+
+void Tensor::copy_from_host_fp8(const std::vector<uint8_t>& src) {
+  copy_from_host_fp8(src.data(), static_cast<int64_t>(src.size()));
+}
+
+std::vector<uint8_t> Tensor::to_host_fp8() const {
+  if (!is_fp8_dtype(dtype_)) throw Error("tensor dtype");
+  std::vector<uint8_t> host(static_cast<size_t>(numel_));
+  std::memcpy(host.data(), storage_, bytes_);
+  return host;
+}
+
 std::vector<float> Tensor::to_host() const {
   std::vector<float> host(static_cast<size_t>(numel_));
-  if (dtype_ == DType::Float32) {
-    std::memcpy(host.data(), storage_, bytes_);
-    return host;
-  }
-  cast_bf16_to_f32(*ctx_, host.data(), bf16_data(), numel_);
+  load_f32(*ctx_, host.data(), *this);
   return host;
 }
 

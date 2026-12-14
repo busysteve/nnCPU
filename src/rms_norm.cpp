@@ -120,7 +120,7 @@ const Tensor& RMSNorm::forward(const Tensor& input) {
   ensure_activation(cache_x_, *ctx_, shape);
   ensure_activation(output_, *ctx_, shape);
   ensure_tensor(inv_rms_, *ctx_, std::vector<int>{rows});
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = arena_f32(*ctx_, output_->numel());
@@ -142,7 +142,7 @@ const Tensor& RMSNorm::backward(const Tensor& grad_output) {
   }
   const int rows = static_cast<int>(inv_rms_->numel());
   ensure_activation(grad_input_, *ctx_, cache_x_->shape());
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, *cache_x_);
     float* dy = stage_f32(*ctx_, grad_output);

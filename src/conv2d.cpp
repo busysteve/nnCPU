@@ -276,7 +276,7 @@ const Tensor& Conv2d::forward(const Tensor& input) {
     if (bias_) add_conv_bias(*ctx_, y_ptr, bias_->data(), n, out_channels_, spatial_out);
   };
 
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = arena_f32(*ctx_, output_->numel());
@@ -373,7 +373,7 @@ const Tensor& Conv2d::backward(const Tensor& grad_output) {
     if (grad_bias_) conv_bias_grad(*ctx_, dy_ptr, grad_bias_->data(), n, out_channels_, spatial_out);
   };
 
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* dy = stage_f32(*ctx_, grad_output);
     float* x = stage_f32(*ctx_, *cache_x_);

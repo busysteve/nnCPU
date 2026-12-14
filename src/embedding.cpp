@@ -89,7 +89,7 @@ const Tensor& Embedding::forward_indices(const IndexTensor& indices) {
   std::vector<int> out_shape = indices.shape();
   out_shape.push_back(embedding_dim_);
   ensure_activation(output_, *ctx_, out_shape);
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* y = arena_f32(*ctx_, output_->numel());
     embedding_gather(*ctx_, y, weight_.data(), cache_indices_->data(), rows, embedding_dim_);
@@ -105,7 +105,7 @@ const Tensor& Embedding::backward(const Tensor& grad_output) {
   if (!cache_indices_ || !output_) throw Error("Embedding backward without forward");
   if (grad_output.shape() != output_->shape()) throw Error("Embedding backward shape");
   const int64_t rows = cache_indices_->numel();
-  if (grad_output.dtype() == DType::BFloat16) {
+  if (grad_output.dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* dy = stage_f32(*ctx_, grad_output);
     embedding_scatter(*ctx_, grad_weight_.data(), dy, cache_indices_->data(), rows, embedding_dim_);

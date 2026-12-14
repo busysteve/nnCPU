@@ -72,12 +72,55 @@ void cast_bf16_to_f32(Context& ctx, float* dst, const uint16_t* src, int64_t n) 
   });
 }
 
+void cast_f32_to_fp8(Context& ctx, uint8_t* dst, const float* src, int64_t n, DType dtype) {
+  if (n <= 0) return;
+  if (dtype == DType::Float8E5M2) {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = f32_to_fp8_e5m2(src[i]);
+    });
+  } else {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = f32_to_fp8_e4m3(src[i]);
+    });
+  }
+}
+
+void cast_fp8_to_f32(Context& ctx, float* dst, const uint8_t* src, int64_t n, DType dtype) {
+  if (n <= 0) return;
+  if (dtype == DType::Float8E5M2) {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = fp8_e5m2_to_f32(src[i]);
+    });
+  } else {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = fp8_e4m3_to_f32(src[i]);
+    });
+  }
+}
+
+void cast_fp8_to_bf16(Context& ctx, uint16_t* dst, const uint8_t* src, int64_t n, DType dtype) {
+  if (n <= 0) return;
+  if (dtype == DType::Float8E5M2) {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = f32_to_bf16(fp8_e5m2_to_f32(src[i]));
+    });
+  } else {
+    pool_of(ctx).parallel_for(n, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) dst[i] = f32_to_bf16(fp8_e4m3_to_f32(src[i]));
+    });
+  }
+}
+
 void load_f32(Context& ctx, float* dst, const Tensor& src) {
   if (src.dtype() == DType::Float32) {
     std::memcpy(dst, src.data(), static_cast<size_t>(src.numel()) * sizeof(float));
     return;
   }
-  cast_bf16_to_f32(ctx, dst, src.bf16_data(), src.numel());
+  if (src.dtype() == DType::BFloat16) {
+    cast_bf16_to_f32(ctx, dst, src.bf16_data(), src.numel());
+    return;
+  }
+  cast_fp8_to_f32(ctx, dst, src.fp8_data(), src.numel(), src.dtype());
 }
 
 void store_tensor(Context& ctx, Tensor& dst, const float* src) {
@@ -85,7 +128,11 @@ void store_tensor(Context& ctx, Tensor& dst, const float* src) {
     std::memcpy(dst.data(), src, static_cast<size_t>(dst.numel()) * sizeof(float));
     return;
   }
-  cast_f32_to_bf16(ctx, dst.bf16_data(), src, dst.numel());
+  if (dst.dtype() == DType::BFloat16) {
+    cast_f32_to_bf16(ctx, dst.bf16_data(), src, dst.numel());
+    return;
+  }
+  cast_f32_to_fp8(ctx, dst.fp8_data(), src, dst.numel(), dst.dtype());
 }
 
 void gemm_nt_bf16(Context& ctx, void* C, bool c_bf16, const uint16_t* A, const uint16_t* B, int M,

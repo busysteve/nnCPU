@@ -63,7 +63,7 @@ LossResult softmax_cross_entropy(Context& ctx, const Tensor& logits, const Devic
 
   LossResult result{0.f, Tensor(ctx, {n, classes})};
   const float* logits_ptr = nullptr;
-  if (logits.dtype() == DType::BFloat16) {
+  if (logits.dtype() != DType::Float32) {
     arena_reset(ctx);
     logits_ptr = stage_f32(ctx, logits);
   } else {
@@ -146,7 +146,7 @@ LossResult sequence_cross_entropy(Context& ctx, const Tensor& logits, const Inde
   }
 
   const float* logits_ptr = nullptr;
-  if (logits.dtype() == DType::BFloat16) {
+  if (logits.dtype() != DType::Float32) {
     arena_reset(ctx);
     logits_ptr = stage_f32(ctx, logits);
   } else {

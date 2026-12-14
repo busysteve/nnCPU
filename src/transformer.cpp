@@ -35,7 +35,7 @@ const Tensor& add_embeddings(Context& ctx, const Tensor& tok, const Tensor* pos,
                              std::optional<Tensor>& dst, std::optional<Tensor>& scratch) {
   if (pos != nullptr && typ != nullptr) {
     ensure_activation(scratch, ctx, tok.shape());
-    if (scratch->dtype() == DType::BFloat16) {
+    if (scratch->dtype() != DType::Float32) {
       ensure_activation(dst, ctx, tok.shape());
       arena_reset(ctx);
       float* tok_f = stage_f32(ctx, tok);
@@ -57,7 +57,7 @@ const Tensor& add_embeddings(Context& ctx, const Tensor& tok, const Tensor* pos,
   if (pos != nullptr || typ != nullptr) {
     const Tensor& extra = pos != nullptr ? *pos : *typ;
     ensure_activation(dst, ctx, tok.shape());
-    if (dst->dtype() == DType::BFloat16) {
+    if (dst->dtype() != DType::Float32) {
       arena_reset(ctx);
       float* a = stage_f32(ctx, tok);
       float* b = stage_f32(ctx, extra);

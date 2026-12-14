@@ -98,9 +98,17 @@ void Tensor::scale(float factor) {
     launch_scale(*ctx_, data(), numel_, factor);
     return;
   }
-  uint16_t* ptr = bf16_data();
+  if (dtype() == DType::BFloat16) {
+    uint16_t* ptr = bf16_data();
+    pool_of(*ctx_).parallel_for(numel_, 8192, [&](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) ptr[i] = f32_to_bf16(bf16_to_f32(ptr[i]) * factor);
+    });
+    return;
+  }
+  uint8_t* ptr = fp8_data();
+  const DType dt = dtype();
   pool_of(*ctx_).parallel_for(numel_, 8192, [&](int64_t begin, int64_t end) {
-    for (int64_t i = begin; i < end; ++i) ptr[i] = f32_to_bf16(bf16_to_f32(ptr[i]) * factor);
+    for (int64_t i = begin; i < end; ++i) ptr[i] = f32_to_fp8(fp8_to_f32(ptr[i], dt) * factor, dt);
   });
 }
 

@@ -14,6 +14,9 @@ void zero_f32(Context& ctx, float* dst, int64_t n);
 
 void cast_f32_to_bf16(Context& ctx, uint16_t* dst, const float* src, int64_t n);
 void cast_bf16_to_f32(Context& ctx, float* dst, const uint16_t* src, int64_t n);
+void cast_f32_to_fp8(Context& ctx, uint8_t* dst, const float* src, int64_t n, DType dtype);
+void cast_fp8_to_f32(Context& ctx, float* dst, const uint8_t* src, int64_t n, DType dtype);
+void cast_fp8_to_bf16(Context& ctx, uint16_t* dst, const uint8_t* src, int64_t n, DType dtype);
 void load_f32(Context& ctx, float* dst, const Tensor& src);
 void store_tensor(Context& ctx, Tensor& dst, const float* src);
 
@@ -41,11 +44,15 @@ inline float* stage_f32(Context& ctx, const Tensor& src) {
 
 inline void keep_f32(Context& ctx, Tensor& dst, const float* src) { store_tensor(ctx, dst, src); }
 
-// BFloat16 view. A Float32 tensor is rounded into the BF16 arena.
+// BFloat16 view. Float32 and Float8 tensors are converted into the BF16 arena.
 inline uint16_t* stage_bf16(Context& ctx, const Tensor& src) {
   if (src.dtype() == DType::BFloat16) return const_cast<Tensor&>(src).bf16_data();
   uint16_t* dst = arena_bf16(ctx, src.numel());
-  cast_f32_to_bf16(ctx, dst, src.data(), src.numel());
+  if (src.dtype() == DType::Float32) {
+    cast_f32_to_bf16(ctx, dst, src.data(), src.numel());
+  } else {
+    cast_fp8_to_bf16(ctx, dst, src.fp8_data(), src.numel(), src.dtype());
+  }
   return dst;
 }
 

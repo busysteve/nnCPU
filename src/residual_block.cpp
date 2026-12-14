@@ -102,7 +102,7 @@ const Tensor& ResidualBlock::forward(const Tensor& input) {
   if (project_) skip = &proj_bn_->forward(proj_->forward(input));
   if (skip->shape() != residual.shape()) throw Error("ResidualBlock skip shape");
   ensure_activation(sum_, *ctx_, residual.shape());
-  if (sum_->dtype() == DType::BFloat16) {
+  if (sum_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* a = stage_f32(*ctx_, residual);
     float* b = stage_f32(*ctx_, *skip);
@@ -129,7 +129,7 @@ const Tensor& ResidualBlock::backward(const Tensor& grad_output) {
   }
   if (g_main.shape() != g_skip->shape()) throw Error("ResidualBlock grad shape");
   ensure_activation(grad_input_, *ctx_, g_main.shape());
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* a = stage_f32(*ctx_, g_main);
     float* b = stage_f32(*ctx_, *g_skip);

@@ -23,7 +23,7 @@ const Tensor& ReLU::forward(const Tensor& input) {
   ensure_activation(cache_x_, *ctx_, shape);
   ensure_activation(output_, *ctx_, shape);
   const int64_t n = input.numel();
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = arena_f32(*ctx_, n);
@@ -49,7 +49,7 @@ const Tensor& ReLU::backward(const Tensor& grad_output) {
   }
   ensure_activation(grad_input_, *ctx_, grad_output.shape());
   const int64_t n = grad_output.numel();
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, *cache_x_);
     float* dy = stage_f32(*ctx_, grad_output);

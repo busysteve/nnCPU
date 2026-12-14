@@ -39,7 +39,7 @@ const Tensor& Dropout::forward(const Tensor& input) {
     const float scale = 1.f / (1.f - p_);
     for (int64_t i = 0; i < n; ++i) mask_ptr[i] = keep(rng_) ? scale : 0.f;
   }
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x = stage_f32(*ctx_, input);
     float* y = arena_f32(*ctx_, input.numel());
@@ -62,7 +62,7 @@ const Tensor& Dropout::backward(const Tensor& grad_output) {
     grad_input_->copy_from(grad_output);
     return *grad_input_;
   }
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* dy = stage_f32(*ctx_, grad_output);
     float* dx = arena_f32(*ctx_, grad_output.numel());

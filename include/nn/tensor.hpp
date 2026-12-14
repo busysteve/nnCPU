@@ -26,9 +26,12 @@ class Tensor {
   // Float32 storage. Throws tensor dtype when the tensor is BFloat16.
   float* data();
   const float* data() const;
-  // BFloat16 storage. Throws tensor dtype when the tensor is Float32.
+  // BFloat16 storage. Throws tensor dtype when the tensor is not BFloat16.
   uint16_t* bf16_data();
   const uint16_t* bf16_data() const;
+  // Float8 storage (Float8E4M3 or Float8E5M2). Throws tensor dtype otherwise.
+  uint8_t* fp8_data();
+  const uint8_t* fp8_data() const;
 
   void zero();
   void fill(float value);
@@ -36,7 +39,11 @@ class Tensor {
   void copy_from(const Tensor& src);
   void copy_from_host(const float* src, int64_t n);
   void copy_from_host(const std::vector<float>& src);
-  // Widens BFloat16 values to float.
+  // Raw FP8 upload/download. Throws tensor dtype when the tensor is not Float8E4M3/Float8E5M2.
+  void copy_from_host_fp8(const uint8_t* src, int64_t n);
+  void copy_from_host_fp8(const std::vector<uint8_t>& src);
+  std::vector<uint8_t> to_host_fp8() const;
+  // Widens BFloat16 and Float8 values to float.
   std::vector<float> to_host() const;
 
   Tensor reshape(const std::vector<int>& shape) const;

@@ -92,7 +92,7 @@ const Tensor& RNN::forward(const Tensor& input) {
   ensure_tensor(pre_, *ctx_, {n, hidden_size_});
 
   const int64_t hidden_count = static_cast<int64_t>(n) * hidden_size_;
-  if (output_->dtype() == DType::BFloat16) {
+  if (output_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* x_all = stage_f32(*ctx_, input);
     float* y_all = arena_f32(*ctx_, output_->numel());
@@ -144,7 +144,7 @@ const Tensor& RNN::backward(const Tensor& grad_output) {
   ensure_tensor(grad_x_t_, *ctx_, {n, input_size_});
 
   const int64_t hidden_count = static_cast<int64_t>(n) * hidden_size_;
-  if (grad_input_->dtype() == DType::BFloat16) {
+  if (grad_input_->dtype() != DType::Float32) {
     arena_reset(*ctx_);
     float* dy_all = stage_f32(*ctx_, grad_output);
     float* y_all = stage_f32(*ctx_, *output_);

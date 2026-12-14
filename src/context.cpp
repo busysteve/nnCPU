@@ -106,7 +106,9 @@ Context::~Context() {
 }
 
 void Context::set_activation_dtype(DType dtype) {
-  if (dtype != DType::Float32 && dtype != DType::BFloat16) throw Error("dtype");
+  if (dtype != DType::Float32 && dtype != DType::BFloat16 && !is_fp8_dtype(dtype)) {
+    throw Error("dtype");
+  }
   impl_->activation = dtype;
 }
 
